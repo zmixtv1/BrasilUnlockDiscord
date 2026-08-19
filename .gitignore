@@ -1,0 +1,7 @@
+# Executável compilado. É gerado por `go build` e distribuído como release do
+# GitHub, não versionado — são 6,5 MB que mudariam a cada compilação.
+*.exe
+*.exe~
+
+# Saída de cobertura de testes
+*.out
