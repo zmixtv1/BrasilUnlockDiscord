@@ -89,12 +89,15 @@ excluído — conectar no próprio país não mudaria nada.
 
 ## O que ele faz com o seu sistema
 
-Durante a execução, cria entradas de VPN temporárias (`BrasilUnlockDiscord-tmp-1`,
-`BrasilUnlockDiscord-tmp-2`, uma por tentativa) no seu phonebook do Windows e remove todas
-ao terminar. Se você nunca teve VPN configurada, o arquivo de phonebook é apagado
-por completo e a máquina volta exatamente ao estado anterior. Isso vale também
-para Ctrl+C no meio do processo, e sobras de uma execução interrompida são
-limpas automaticamente na execução seguinte.
+Durante a execução, cria uma agenda de conexões própria em
+`%LOCALAPPDATA%\BrasilUnlockDiscord\vpn.pbk` e a passa ao `rasdial` pela opção
+`/PHONEBOOK`. **A agenda de VPNs do Windows (`rasphone.pbk`) não é lida nem
+modificada** — as VPNs que você já tiver configuradas ficam intocadas, e o
+programa não depende do formato nem da codificação de um arquivo que não foi ele
+que criou.
+
+O arquivo é apagado ao terminar, inclusive após Ctrl+C, e sobras de uma execução
+interrompida são limpas na execução seguinte.
 
 Se o Discord já estiver aberto, ele é **fechado e reaberto**. Sem isso, executar
 o Discord apenas traz a janela existente para a frente, e essa janela mantém as
@@ -132,6 +135,12 @@ isto para nada que exija privacidade real.
 code signing (custa algumas centenas de dólares por ano). Na primeira execução
 em cada máquina, o Windows mostra "O Windows protegeu o computador"; clique em
 **Mais informações → Executar assim mesmo**.
+
+**Antivírus pode deixar a abertura lenta.** Alguns antivírus (Norton, por
+exemplo) seguram executáveis sem reputação para análise antes de deixá-los
+rodar. Medimos até 60 segundos de espera *antes* da primeira linha aparecer na
+tela — o programa não travou, é o antivírus analisando. Adicionar uma exclusão
+para o `BrasilUnlockDiscord.exe` resolve.
 
 ## Compilando
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
+	"strings"
 	"time"
 
 	"brasilunlockdiscord/internal/discord"
@@ -388,11 +389,20 @@ func (m *Machine) cleanupState(context.Context) (State, error) {
 }
 
 // connectWarning traduz a falha de conexão para o rótulo curto do checklist.
+//
+// Causas diferentes precisam de textos diferentes: quando todas apareciam como
+// "nenhum servidor respondeu", não dava para saber, a partir do relato de quem
+// rodou, se o problema era a rede da pessoa, o adaptador do Windows ou a nossa
+// agenda de conexões.
 func connectWarning(err error) string {
-	if errors.Is(err, vpn.ErrPortBusy) {
+	switch {
+	case errors.Is(err, vpn.ErrPortBusy):
 		return "adaptador VPN do Windows ocupado"
+	case errors.Is(err, vpn.ErrEntryMissing):
+		return "o Windows recusou a configuração de VPN"
+	default:
+		return "nenhum servidor aceitou a conexão"
 	}
-	return "nenhum servidor respondeu"
 }
 
 // Summary e o texto final mostrado depois do checklist.
@@ -413,10 +423,47 @@ func (m *Machine) Summary() string {
 			"  Reinicie o computador (ou rode 'Restart-Service RasMan -Force' como\n" +
 			"  administrador) e tente novamente."
 	}
-	if m.cfg.Diagnostics {
-		return "Nenhum servidor VPN respondeu agora. Tente de novo em alguns minutos."
+	if errors.Is(m.connectErr, vpn.ErrEntryMissing) {
+		return "O Windows recusou a configuração de VPN criada pelo programa.\n" +
+			"  Isso costuma ser antivírus ou política do sistema bloqueando.\n" +
+			"  Mande o arquivo de log para quem te passou o programa."
 	}
-	return "Discord aberto com seu IP normal (não foi possível conectar à VPN)."
+
+	// Sem VPN, o programa fez o oposto do que existe para fazer. O aviso
+	// precisa ser inconfundivel, senao a pessoa usa o Discord achando que
+	// esta com IP estrangeiro.
+	aviso := "ATENÇÃO: a VPN não conectou, então o Discord abriu com o SEU IP normal.\n" +
+		"  Nenhum dos servidores testados aceitou a conexão. Isso costuma ser\n" +
+		"  temporário — tente de novo em alguns minutos.\n" +
+		"  Se persistir, mande o arquivo de log para quem te passou o programa."
+	if m.cfg.Diagnostics {
+		aviso = "Nenhum servidor VPN aceitou a conexão agora.\n" +
+			"  Costuma ser temporário; tente de novo em alguns minutos."
+	}
+	if detalhe := ultimoErro(m.connectErr); detalhe != "" {
+		aviso += "\n  Última falha: " + detalhe
+	}
+	return aviso
+}
+
+// ultimoErro extrai a mensagem da falha mais recente para exibir na tela.
+//
+// O texto completo é longo e cheio de termos do RAS; aqui fica só o suficiente
+// para quem receber um relato conseguir separar "servidor ruim" de "problema
+// na máquina", sem precisar abrir o log.
+func ultimoErro(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if i := strings.LastIndex(msg, ": "); i >= 0 && i+2 < len(msg) {
+		msg = msg[i+2:]
+	}
+	const limite = 140
+	if len(msg) > limite {
+		msg = msg[:limite] + "..."
+	}
+	return msg
 }
 
 func orUnknown(s string) string {

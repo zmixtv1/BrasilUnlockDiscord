@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"brasilunlockdiscord/internal/logging"
 )
 
 // EntryPrefix e o prefixo das entradas temporarias criadas no phonebook.
@@ -79,10 +81,16 @@ type Connection struct {
 // New cria o gerenciador das conexoes temporarias.
 func New() *Connection { return &Connection{} }
 
-// PhonebookPath devolve o caminho do phonebook do usuario atual.
+// PhonebookPath devolve o caminho da nossa agenda de conexoes.
+//
+// O programa usa um arquivo proprio, passado ao rasdial por /PHONEBOOK, em vez
+// de escrever no rasphone.pbk do usuario. Isso evita mexer nas VPNs que a
+// pessoa ja tenha configurado e, principalmente, evita depender do formato e da
+// codificacao de um arquivo que nao foi este programa que criou — se o arquivo
+// existente estiver em outra codificacao, a entrada gerada sai invalida e
+// nenhuma conexao funciona.
 func PhonebookPath() string {
-	return filepath.Join(os.Getenv("APPDATA"),
-		"Microsoft", "Network", "Connections", "Pbk", "rasphone.pbk")
+	return filepath.Join(logging.Dir(), "vpn.pbk")
 }
 
 // Dial tenta conectar ao servidor indicado usando uma entrada nova.
@@ -104,7 +112,7 @@ func (c *Connection) Dial(_ context.Context, s Server, timeout time.Duration) er
 	dialCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	out, err := rasdial(dialCtx, c.current, gateUser, gatePass)
+	out, err := rasdial(dialCtx, c.current, gateUser, gatePass, "/PHONEBOOK:"+PhonebookPath())
 	if err == nil {
 		return nil
 	}
@@ -159,8 +167,9 @@ func (c *Connection) IsConnected(ctx context.Context) bool {
 // Reconcile desfaz sobras de execucoes anteriores que nao terminaram direito —
 // processo morto a forca, queda de energia, travamento.
 //
-// Sem isso as sobras ficariam no phonebook do usuario para sempre, ja que o
-// processo novo nao sabe quais nomes o anterior usou.
+// A nossa agenda so tem entradas se a execucao anterior nao chegou a limpar,
+// entao a presenca do arquivo ja denuncia o problema, e os nomes guardados nele
+// sao exatamente os que precisam ser desligados.
 func (c *Connection) Reconcile(ctx context.Context) bool {
 	leftovers := c.leftoverEntries()
 	if len(leftovers) == 0 {
@@ -173,26 +182,16 @@ func (c *Connection) Reconcile(ctx context.Context) bool {
 	return true
 }
 
-// Cleanup remove do phonebook todas as entradas criadas pelo programa.
+// Cleanup apaga a nossa agenda de conexoes.
 //
-// Se o arquivo ficar sem nenhuma entrada, ele e apagado: em maquinas que nunca
-// tiveram VPN o phonebook nao existia antes do BrasilUnlockDiscord rodar, e deixar um
-// arquivo vazio para tras seria sujeira.
+// Como o arquivo e exclusivo do programa, basta remove-lo inteiro: nao ha
+// entrada de terceiros para preservar.
 func (c *Connection) Cleanup() error {
-	path := PhonebookPath()
-	existing, err := os.ReadFile(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+	err := os.Remove(PhonebookPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-
-	content, _ := stripSectionsWithPrefix(string(existing), EntryPrefix)
-	if strings.TrimSpace(content) == "" {
-		return os.Remove(path)
-	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	return err
 }
 
 // leftoverEntries lista entradas nossas presentes no phonebook.
@@ -207,8 +206,8 @@ func (c *Connection) leftoverEntries() []string {
 
 // ensureEntry grava a entrada apontando para o servidor indicado.
 //
-// Escreve direto no phonebook em vez de usar os cmdlets do PowerShell: e
-// instantaneo, nao depende de PowerShell e o formato foi conferido contra um
+// Escreve direto o arquivo de agenda em vez de usar os cmdlets do PowerShell:
+// e instantaneo, nao depende de PowerShell e o formato foi conferido contra um
 // arquivo gerado pelo proprio Windows.
 func (c *Connection) ensureEntry(name, host string) error {
 	path := PhonebookPath()
@@ -221,7 +220,8 @@ func (c *Connection) ensureEntry(name, host string) error {
 		return fmt.Errorf("nao foi possivel ler o phonebook: %w", err)
 	}
 
-	// Preserva as VPNs que o usuario ja tenha configurado.
+	// Preserva as tentativas anteriores desta execucao: uma discagem que
+	// ficou presa ainda precisa da sua entrada para poder ser desligada.
 	content := stripSection(string(existing), name)
 	if content != "" && !strings.HasSuffix(content, "\r\n") {
 		content += "\r\n"
